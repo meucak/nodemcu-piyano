@@ -1,0 +1,982 @@
+<!doctype html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<title>NodeMCU Piyano</title>
+<style>
+  :root{
+    --void:#141416;--chassis:#1E1E21;--panel:#26262A;--well:#161618;--well-deep:#0D0D0F;
+    --ctrl:#18181B;--ctrl-h:#202024;--line:#34343A;--line-h:#55555E;
+    --ink:#ECECEF;--muted:#8E8E96;--amber:#E59A24;--amber-bg:rgba(229,154,36,.18);
+    --felt:#7D2222;--ivory-a:#F6F5F1;--ivory-b:#E2DFD6;--ivory-edge:#B9B7B0;--ivory-bev:#D6D3CA;
+    --ebony-a:#323238;--ebony-b:#1B1B1E;--bad:#C94A3D;--ok:#5AA87A;
+  }
+  *{box-sizing:border-box;margin:0;padding:0;-webkit-tap-highlight-color:transparent}
+  html,body{height:100%}
+  body{
+    background:var(--void);color:var(--ink);
+    font:13px/1.4 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;
+    display:flex;align-items:center;justify-content:center;
+    padding:16px;min-height:100vh;overflow-x:hidden;
+  }
+  .mono{font-family:ui-monospace,SFMono-Regular,Menlo,Monaco,Consolas,monospace;font-variant-numeric:tabular-nums}
+  .chassis{
+    width:100%;max-width:1040px;background:var(--chassis);
+    border:1px solid var(--line);border-radius:10px;
+    box-shadow:0 24px 60px rgba(0,0,0,.65),inset 0 1px 0 rgba(255,255,255,.05);
+    overflow:hidden;
+  }
+  .toolbar{
+    background:var(--panel);border-bottom:1px solid var(--line);
+    padding:10px 14px;display:flex;align-items:center;justify-content:space-between;
+    gap:10px;flex-wrap:wrap;
+  }
+  .brand{display:flex;align-items:center;gap:10px;min-width:0}
+  .led{
+    width:8px;height:8px;border-radius:50%;flex:0 0 8px;
+    background:#3A3A40;border:1px solid #101012;
+    transition:background .1s ease,box-shadow .1s ease;
+  }
+  .led.on{background:var(--amber);box-shadow:0 0 0 2px rgba(229,154,36,.22),0 0 8px rgba(229,154,36,.75)}
+  .led.err{background:var(--bad)}
+  h1{font-size:14px;font-weight:600;letter-spacing:.04em;text-transform:uppercase;white-space:nowrap}
+  .readout{
+    background:var(--void);border:1px solid var(--line);border-radius:4px;
+    padding:4px 9px;font-size:12px;color:var(--amber);min-width:142px;text-align:center;
+    box-shadow:inset 0 1px 2px rgba(0,0,0,.45);white-space:nowrap;
+  }
+  .nav{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+  .btn,.sel{
+    appearance:none;background:var(--ctrl);color:var(--ink);
+    border:1px solid var(--line);border-radius:4px;
+    padding:6px 10px;font-size:12px;font-weight:500;cursor:pointer;
+    transition:background .12s,border-color .12s,color .12s,transform .03s;
+    font-family:inherit;white-space:nowrap;line-height:1.1;
+  }
+  .btn:hover,.sel:hover{background:var(--ctrl-h);border-color:var(--line-h)}
+  .btn:active{background:var(--void);transform:translateY(1px)}
+  .btn:focus-visible,.sel:focus-visible,input:focus-visible{outline:1px solid var(--amber);outline-offset:1px}
+  .btn.active,.btn[aria-pressed="true"]{
+    background:var(--amber-bg);border-color:var(--amber);color:var(--amber);
+  }
+  .btn.danger{color:#E07A70;border-color:#4A2A27}
+  .btn.danger:hover{background:#2B1918;border-color:#7D3832}
+  .btn:disabled{opacity:.45;cursor:not-allowed}
+  .felt{height:3px;background:var(--felt);box-shadow:0 1px 0 rgba(0,0,0,.55)}
+  .bed{
+    background:var(--well);padding:12px;
+    box-shadow:inset 0 2px 10px rgba(0,0,0,.55);
+  }
+  .subbar{
+    display:flex;align-items:center;justify-content:space-between;
+    gap:10px;flex-wrap:wrap;margin-bottom:10px;
+    padding-bottom:10px;border-bottom:1px solid #2A2A2F;
+  }
+  .grp{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+  .lbl{font-size:11px;color:var(--muted);text-transform:uppercase;letter-spacing:.04em}
+  .stepper{display:inline-flex;align-items:center;border:1px solid var(--line);border-radius:4px;overflow:hidden;background:var(--void)}
+  .stepper button{
+    background:var(--ctrl);color:var(--ink);border:none;width:24px;height:26px;cursor:pointer;font-size:13px;
+    transition:background .12s;
+  }
+  .stepper button:hover{background:var(--ctrl-h)}
+  .stepper span{min-width:34px;text-align:center;font-size:12px;color:var(--amber);padding:0 4px}
+  input[type=range]{accent-color:var(--amber);width:86px;cursor:pointer}
+  input[type=text]{
+    flex:1;min-width:150px;background:var(--void);color:var(--ink);
+    border:1px solid var(--line);border-radius:4px;padding:7px 10px;font-size:12px;
+  }
+  input[type=text]:hover{border-color:var(--line-h)}
+  .pane{display:none}
+  .pane.on{display:block}
+
+  /* ===== Piyano Klavyesi ===== */
+  .kb-shell{
+    background:var(--well-deep);border:1px solid #27272C;border-radius:6px;
+    padding:8px 8px 10px;overflow-x:auto;box-shadow:inset 0 4px 12px rgba(0,0,0,.7);
+  }
+  .kb{
+    position:relative;height:220px;min-width:640px;display:flex;gap:2px;
+    user-select:none;touch-action:none;
+  }
+  .wk{
+    position:relative;flex:1;height:100%;border:1px solid var(--ivory-edge);
+    border-radius:0 0 5px 5px;cursor:pointer;
+    background:linear-gradient(180deg,var(--ivory-a) 0%,var(--ivory-b) 100%);
+    box-shadow:0 4px 0 var(--ivory-bev),0 6px 10px rgba(0,0,0,.45);
+    display:flex;flex-direction:column;justify-content:flex-end;align-items:center;
+    padding-bottom:9px;gap:3px;
+    transition:transform .03s ease,box-shadow .03s ease,background .03s ease;
+  }
+  .wk:hover{background:linear-gradient(180deg,#FAF9F6 0%,#EAE7DF 100%)}
+  .wk.down{
+    transform:translateY(3px);
+    background:linear-gradient(180deg,#E8E5DC 0%,#D8D4C9 100%);
+    box-shadow:0 1px 0 var(--ivory-bev),inset 0 0 0 1px rgba(229,154,36,.8);
+  }
+  .bk{
+    position:absolute;top:0;height:60%;z-index:3;cursor:pointer;
+    border:1px solid #121214;border-radius:0 0 4px 4px;
+    background:linear-gradient(180deg,var(--ebony-a) 0%,var(--ebony-b) 72%,#141417 100%);
+    box-shadow:0 4px 0 #101012,0 6px 12px rgba(0,0,0,.7),inset 0 1px 0 rgba(255,255,255,.1);
+    display:flex;flex-direction:column;justify-content:flex-end;align-items:center;
+    padding-bottom:8px;gap:2px;
+    transition:transform .03s ease,box-shadow .03s ease,background .03s ease;
+  }
+  .bk:hover{background:linear-gradient(180deg,#3B3B42 0%,#222226 75%,#18181B 100%)}
+  .bk.down{
+    transform:translateY(3px);
+    background:linear-gradient(180deg,#2B2B30 0%,#17171A 100%);
+    box-shadow:0 1px 0 #0D0D0F,inset 0 0 0 1px rgba(229,154,36,.85);
+  }
+  .cap{
+    font-size:10px;font-weight:700;padding:1px 4px;border-radius:3px;
+    background:rgba(20,20,22,.1);color:#38383E;border:1px solid rgba(20,20,22,.16);
+    pointer-events:none;line-height:1.25;
+  }
+  .bk .cap{background:rgba(255,255,255,.08);color:#B8B8C0;border-color:rgba(255,255,255,.14)}
+  .nl{font-size:10px;color:#6E6E76;pointer-events:none}
+  .bk .nl{color:#787882;font-size:9px}
+  .no-lbl .cap,.no-lbl .nl{opacity:0}
+  .rec-dot{display:inline-block;width:7px;height:7px;border-radius:50%;background:var(--bad);margin-right:4px;vertical-align:middle;opacity:.35}
+  .recording .rec-dot{opacity:1;box-shadow:0 0 7px rgba(201,74,61,.85)}
+
+  /* ===== Ortak Well & Kartlar ===== */
+  .well{
+    background:var(--well-deep);border:1px solid #2A2A30;border-radius:6px;padding:12px;
+    box-shadow:inset 0 2px 8px rgba(0,0,0,.45);
+  }
+  .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:10px}
+  .rx-grid{display:grid;grid-template-columns:minmax(0,1.6fr) minmax(240px,1fr);gap:10px}
+  .k{font-size:11px;text-transform:uppercase;letter-spacing:.05em;color:var(--muted);margin-bottom:6px}
+  .big{font-size:22px;font-weight:600;color:var(--ink)}
+  .big.amb{color:var(--amber)}
+  .bar{height:4px;background:#232328;border-radius:2px;margin-top:8px;overflow:hidden}
+  .bar>i{display:block;height:100%;background:var(--amber);width:0%;transition:width .25s ease}
+  .morse-strip{
+    display:flex;flex-wrap:wrap;gap:6px;margin-top:10px;min-height:38px;
+    align-items:center;
+  }
+  .m-ch{
+    display:inline-flex;flex-direction:column;align-items:center;gap:2px;
+    background:var(--ctrl);border:1px solid var(--line);border-radius:4px;
+    padding:4px 7px;min-width:28px;font-size:11px;color:var(--muted);
+  }
+  .m-ch b{color:var(--ink);font-size:12px}
+  .m-ch.cur{border-color:var(--amber);background:var(--amber-bg);color:var(--amber)}
+  .m-ch.cur b{color:var(--amber)}
+  .m-ch.done{opacity:.5}
+  .m-lamp{
+    width:20px;height:20px;border-radius:50%;background:#26262B;border:1px solid var(--line);
+    transition:background .04s,box-shadow .04s;flex:0 0 20px;
+  }
+  .m-lamp.lit{background:var(--amber);box-shadow:0 0 14px rgba(229,154,36,.85);border-color:#F6C46D}
+
+  /* ===== Refleks Oyunu ===== */
+  .rx-pad{
+    height:176px;border-radius:6px;border:1px solid var(--line);
+    background:linear-gradient(180deg,#1A1A1E 0%,#121215 100%);
+    display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;
+    cursor:pointer;user-select:none;transition:background .06s,border-color .06s,transform .03s;
+    text-align:center;padding:12px;
+  }
+  .rx-pad:active{transform:translateY(2px)}
+  .rx-pad.wait{background:linear-gradient(180deg,#2C1616 0%,#1D1010 100%);border-color:var(--felt)}
+  .rx-pad.go{background:linear-gradient(180deg,#5C3D0E 0%,#3B2608 100%);border-color:var(--amber);box-shadow:inset 0 0 0 1px rgba(229,154,36,.5)}
+  .rx-pad.early{border-color:var(--bad);background:#251414}
+  .rx-hist{display:flex;gap:6px;align-items:flex-end;height:44px;margin-top:8px}
+  .rx-bar{
+    flex:1;background:var(--ctrl);border:1px solid var(--line);border-radius:3px;
+    display:flex;align-items:flex-end;justify-content:center;font-size:10px;color:var(--amber);
+    padding-bottom:3px;min-height:14px;
+  }
+
+  /* ===== Tablo & Log ===== */
+  table{width:100%;border-collapse:collapse;font-size:12px}
+  td,th{padding:5px 4px;border-bottom:1px solid #222227;text-align:left}
+  td:first-child{color:var(--muted)}
+  td:last-child,th:last-child{text-align:right}
+  tr:last-child td{border-bottom:none}
+  .log{max-height:148px;overflow:auto;font-size:11px;line-height:1.55;color:#C8C8CE}
+  .log div{padding:2px 0;border-bottom:1px solid #1E1E23}
+  .log div:last-child{border-bottom:none}
+  .ts{color:var(--muted);margin-right:7px}
+
+  .footer{
+    background:var(--panel);border-top:1px solid var(--line);
+    padding:8px 14px;display:flex;align-items:center;justify-content:space-between;
+    gap:10px;flex-wrap:wrap;font-size:11px;color:var(--muted);
+  }
+  .hints{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+  kbd{
+    display:inline-block;padding:1px 5px;border-radius:3px;
+    background:var(--void);border:1px solid var(--line);color:var(--ink);
+    font:700 10px/1.35 ui-monospace,SFMono-Regular,Menlo,monospace;
+  }
+  .sep{color:#44444C}
+  @media(max-width:680px){
+    body{padding:8px;align-items:flex-start}
+    .kb{height:185px;min-width:580px}
+    .readout{min-width:110px}
+    .rx-grid{grid-template-columns:1fr}
+  }
+</style>
+</head>
+<body>
+<div class="chassis">
+  <header class="toolbar">
+    <div class="brand">
+      <span class="led on" id="connLed" title="Baglanti durumu"></span>
+      <h1>NodeMCU Piyano</h1>
+      <div class="readout mono" id="readout">— Hz</div>
+    </div>
+    <nav class="nav" role="tablist" aria-label="Modlar">
+      <button class="btn active" data-tab="piano" role="tab" aria-selected="true">Piyano</button>
+      <button class="btn" data-tab="morse" role="tab" aria-selected="false">Mors</button>
+      <button class="btn" data-tab="reflex" role="tab" aria-selected="false">Refleks</button>
+      <button class="btn" data-tab="sys" role="tab" aria-selected="false">Ag / Sistem</button>
+      <button class="btn" id="hdrLedBtn" title="Dahili mavi LED (varsayilan kapali)" onclick="toggleHwLed()">LED: Kapali</button>
+    </nav>
+  </header>
+
+  <div class="felt"></div>
+
+  <main class="bed">
+    <!-- ===== TAB 1: PIYANO ===== -->
+    <section class="pane on" id="pane-piano">
+      <div class="subbar">
+        <div class="grp">
+          <select class="sel" id="voiceSel" aria-label="Ses tipi">
+            <option value="piano">Piyano</option>
+            <option value="organ">Sicak Org</option>
+            <option value="bell">FM Zil</option>
+            <option value="square">Synth Kare</option>
+          </select>
+          <span class="lbl">Oktav</span>
+          <div class="stepper">
+            <button id="octDown" aria-label="Oktav azalt">-</button>
+            <span class="mono" id="octVal">C4</span>
+            <button id="octUp" aria-label="Oktav artir">+</button>
+          </div>
+          <button class="btn" id="susBtn" aria-pressed="false">Sustain</button>
+          <button class="btn active" id="lblBtn" aria-pressed="true">Etiket</button>
+          <button class="btn" id="syncBtn" aria-pressed="false" title="Nota calinca mavi NodeMCU LED kisa yanip sonsun">LED Senk</button>
+        </div>
+        <div class="grp">
+          <span class="lbl">Seviye</span>
+          <input type="range" id="volRange" min="0" max="1" step="0.02" value="0.55" aria-label="Ses seviyesi">
+          <span class="mono" id="volVal" style="min-width:34px;text-align:right;font-size:11px;color:var(--muted)">55%</span>
+        </div>
+      </div>
+
+      <div class="kb-shell" id="kbShell">
+        <div class="kb" id="kb"></div>
+      </div>
+
+      <div class="subbar" style="margin-top:10px;margin-bottom:0;padding-bottom:0;border-bottom:none">
+        <div class="grp">
+          <button class="btn" id="recBtn"><span class="rec-dot"></span>Kayit</button>
+          <button class="btn" id="playBtn">Cal</button>
+          <button class="btn" id="saveMelBtn" title="Kaydi NodeMCU bellegine gonder">Karta Kaydet</button>
+          <button class="btn" id="loadMelBtn" title="Karttaki kaydi yukle">Karttan Al</button>
+          <button class="btn" id="preset1Btn">Demo 1</button>
+          <button class="btn" id="preset2Btn">Demo 2</button>
+        </div>
+        <span class="mono" id="melInfo" style="font-size:11px;color:var(--muted)">Hazir · 0 nota</span>
+      </div>
+    </section>
+
+    <!-- ===== TAB 2: MORS ===== -->
+    <section class="pane" id="pane-morse">
+      <div class="subbar">
+        <div class="grp" style="flex:1;min-width:220px">
+          <input type="text" class="mono" id="morseInp" maxlength="48" value="SOS" placeholder="Mors mesaji (orn: SOS, MERHABA)">
+          <button class="btn active" id="morsePlayBtn" onclick="startMorse(true)">LED + Ses Cal</button>
+          <button class="btn" onclick="startMorse(false)">Sadece Ekran/Ses</button>
+          <button class="btn danger" onclick="stopMorseAll()">Durdur</button>
+        </div>
+        <div class="grp">
+          <span class="lbl">Hiz</span>
+          <div class="stepper">
+            <button onclick="chgWpm(-2)">-</button>
+            <span class="mono" id="wpmVal">12</span>
+            <button onclick="chgWpm(2)">+</button>
+          </div>
+          <span class="lbl">WPM</span>
+        </div>
+      </div>
+
+      <div class="well">
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap">
+          <div style="display:flex;align-items:center;gap:10px">
+            <span class="m-lamp" id="morseLamp"></span>
+            <span class="mono" id="morseState" style="color:var(--amber);font-size:12px">Hazir · Mavi LED kapali</span>
+          </div>
+          <div class="grp">
+            <button class="btn" onclick="setMorsePreset('SOS')">SOS</button>
+            <button class="btn" onclick="setMorsePreset('OK')">OK</button>
+            <button class="btn" onclick="setMorsePreset('NODEMCU')">NODEMCU</button>
+            <button class="btn" onclick="setMorsePreset('MERHABA')">MERHABA</button>
+          </div>
+        </div>
+        <div class="morse-strip mono" id="morseStrip"></div>
+      </div>
+    </section>
+
+    <!-- ===== TAB 3: REFLEKS ===== -->
+    <section class="pane" id="pane-reflex">
+      <div class="rx-grid" style="margin-bottom:10px">
+        <div class="well">
+          <div class="rx-pad" id="rxPad" role="button" tabindex="0">
+            <div class="k" style="margin:0" id="rxSub">REAKSIYON TESTI</div>
+            <div class="big amb mono" id="rxMain">Baslatmak icin tikla</div>
+            <div style="font-size:11px;color:var(--muted)">Ekrana, <kbd>Space</kbd> tusuna veya karttaki <kbd>FLASH</kbd> butonuna basabilirsin</div>
+          </div>
+        </div>
+        <div class="well">
+          <div class="k">Sonuc &amp; Rekor</div>
+          <table>
+            <tr><td>Son Deneme</td><td class="mono" id="rxLast">—</td></tr>
+            <tr><td>Oturum En Iyi</td><td class="mono" id="rxSess">—</td></tr>
+            <tr><td>Kart Rekoru</td><td class="mono" id="rxBest" style="color:var(--amber)">—</td></tr>
+            <tr><td>Toplam Oyun</td><td class="mono" id="rxCnt">0</td></tr>
+          </table>
+          <div class="rx-hist mono" id="rxHist"></div>
+          <div class="grp" style="margin-top:10px;justify-content:flex-end">
+            <button class="btn danger" onclick="resetBest()">Rekoru Sifirla</button>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ===== TAB 4: AG / SISTEM ===== -->
+    <section class="pane" id="pane-sys">
+      <div class="grid" style="margin-bottom:10px">
+        <div class="well">
+          <div class="k">Dahili Mavi LED (GPIO2)</div>
+          <div style="display:flex;align-items:baseline;justify-content:space-between;margin-bottom:8px">
+            <span class="big mono" id="ledTxt">KAPALI</span>
+            <span class="mono" id="ledPinTxt" style="font-size:11px;color:var(--muted)">HIGH</span>
+          </div>
+          <div class="grp">
+            <button class="btn" onclick="setLed('on')">Ac</button>
+            <button class="btn active" id="sysLedOff" onclick="setLed('off')">Kapat</button>
+            <button class="btn" onclick="setLed('pulse')">2x Test</button>
+          </div>
+        </div>
+
+        <div class="well">
+          <div class="k">Wi-Fi Sinyali</div>
+          <div class="big mono"><span id="rssi">--</span> <span style="font-size:12px;color:var(--muted)">dBm</span></div>
+          <div class="bar"><i id="rssiBar"></i></div>
+          <div class="mono" id="wifiMeta" style="font-size:11px;color:var(--muted);margin-top:6px">--</div>
+        </div>
+
+        <div class="well">
+          <div class="k">Bellek (Heap)</div>
+          <div class="big mono"><span id="heap">--</span> <span style="font-size:12px;color:var(--muted)">KB</span></div>
+          <div class="bar"><i id="heapBar"></i></div>
+          <div class="mono" id="heapMeta" style="font-size:11px;color:var(--muted);margin-top:6px">--</div>
+        </div>
+      </div>
+
+      <div class="well" style="margin-bottom:10px">
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap">
+          <div>
+            <div class="k">Internet Erisim Testi (Dis HTTP)</div>
+            <div class="mono" id="inetTxt" style="font-size:12px">Henuz test edilmedi</div>
+          </div>
+          <div class="grp">
+            <button class="btn" id="btnInet" onclick="testInet()">Simdi Test Et</button>
+            <button class="btn" id="btnScan" onclick="scanWifi()">Ag Tara</button>
+            <button class="btn danger" onclick="restartBoard()">Yeniden Baslat</button>
+          </div>
+        </div>
+        <div id="scanBox" style="margin-top:10px;display:none"></div>
+      </div>
+
+      <div class="grid">
+        <div class="well">
+          <div class="k">Donanim</div>
+          <table class="mono">
+            <tr><td>Chip ID</td><td id="chipId">--</td></tr>
+            <tr><td>MAC</td><td id="mac">--</td></tr>
+            <tr><td>IP</td><td id="ip">--</td></tr>
+            <tr><td>GW / DNS</td><td id="gw">--</td></tr>
+            <tr><td>CPU / Flash</td><td id="cpu">--</td></tr>
+            <tr><td>FLASH (GPIO0)</td><td id="btnState">--</td></tr>
+            <tr><td>Calisma Suresi</td><td id="uptimeTxt">--</td></tr>
+            <tr><td>Reset Nedeni</td><td id="rst">--</td></tr>
+          </table>
+        </div>
+
+        <div class="well">
+          <div class="k">Seri Port Mesaj / Olay Gunlugu</div>
+          <form class="grp" style="margin-bottom:8px" onsubmit="return sendNote(event)">
+            <input type="text" class="mono" id="noteInp" maxlength="64" placeholder="Seri porta mesaj..." autocomplete="off">
+            <button class="btn" type="submit">Gonder</button>
+          </form>
+          <div class="log mono" id="logBox"></div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="footer">
+    <div class="hints">
+      <span><kbd>A</kbd>–<kbd>;</kbd> Beyaz</span><span class="sep">|</span>
+      <span><kbd>W</kbd>–<kbd>P</kbd> Siyah</span><span class="sep">|</span>
+      <span><kbd>Z</kbd>/<kbd>X</kbd> Oktav</span><span class="sep">|</span>
+      <span><kbd>Space</kbd> Sustain / Refleks</span><span class="sep">|</span>
+      <span><kbd>1</kbd>–<kbd>4</kbd> Mod</span>
+    </div>
+    <span class="mono" id="footMeta">nodemcu.local</span>
+  </footer>
+</div>
+
+<script>
+const $=id=>document.getElementById(id);
+const NAMES=['C','C#','D','D#','E','F','F#','G','G#','A','A#','B'];
+const MORSE_MAP={
+  A:'.-',B:'-...',C:'-.-.',D:'-..',E:'.',F:'..-.',G:'--.',H:'....',I:'..',J:'.---',
+  K:'-.-',L:'.-..',M:'--',N:'-.',O:'---',P:'.--.',Q:'--.-',R:'.-.',S:'...',T:'-',
+  U:'..-',V:'...-',W:'.--',X:'-..-',Y:'-.--',Z:'--..',
+  '0':'-----','1':'.----','2':'..---','3':'...--','4':'....-',
+  '5':'.....','6':'-....','7':'--...','8':'---..','9':'----.',
+  '.':'.-.-.-',',':'--..--','?':'..--..','!':'-.-.--','/':'-..-.'
+};
+
+// ===== Sekme Yonetimi =====
+let curTab='piano';
+function switchTab(t){
+  curTab=t;
+  document.querySelectorAll('[data-tab]').forEach(b=>{
+    const on=b.dataset.tab===t;
+    b.classList.toggle('active',on);
+    b.setAttribute('aria-selected',on?'true':'false');
+  });
+  document.querySelectorAll('.pane').forEach(p=>p.classList.toggle('on',p.id==='pane-'+t));
+  if(t==='sys') poll();
+}
+document.querySelectorAll('[data-tab]').forEach(b=>b.addEventListener('click',()=>switchTab(b.dataset.tab)));
+
+// ===== Web Audio Motoru (sifir dis asset, cok dusuk gecikme) =====
+let actx=null,masterGain=null,vol=0.55,sustain=false,baseOct=4,ledSync=false,lastLedPulse=0;
+let activeVoices=new Map();
+let sustainedNotes=new Set();
+let keyEls=new Map();
+let activePtrs=new Map();
+
+function ensureAudio(){
+  if(!actx){
+    const AC=window.AudioContext||window.webkitAudioContext;
+    if(!AC) return null;
+    actx=new AC();
+    masterGain=actx.createGain();
+    masterGain.gain.value=vol*0.5;
+    masterGain.connect(actx.destination);
+  }
+  if(actx.state==='suspended') actx.resume();
+  return actx;
+}
+function midiFreq(m){return 440*Math.pow(2,(m-69)/12);}
+function midiName(m){return NAMES[m%12]+(Math.floor(m/12)-1);}
+
+function triggerTone(midi,durSec=0){
+  const ctx=ensureAudio();
+  if(!ctx) return;
+  stopTone(midi,true);
+  const f=midiFreq(midi);
+  const t=ctx.currentTime;
+  const g=ctx.createGain();
+  const voice=$('voiceSel').value;
+  let nodes=[];
+
+  if(voice==='piano'){
+    const o1=ctx.createOscillator(),o2=ctx.createOscillator();
+    const lp=ctx.createBiquadFilter();
+    o1.type='triangle';o1.frequency.value=f;
+    o2.type='sawtooth';o2.frequency.value=f*2;
+    const g2=ctx.createGain();g2.gain.value=0.18;
+    lp.type='lowpass';lp.frequency.setValueAtTime(Math.min(6000,f*8),t);
+    lp.frequency.exponentialRampToValueAtTime(Math.max(420,f*2.2),t+0.8);
+    o1.connect(lp);o2.connect(g2);g2.connect(lp);lp.connect(g);
+    g.gain.setValueAtTime(0.0001,t);
+    g.gain.linearRampToValueAtTime(0.85,t+0.008);
+    g.gain.exponentialRampToValueAtTime(0.001,t+(sustain?2.6:1.3));
+    o1.start(t);o2.start(t);
+    nodes=[o1,o2,g2,lp];
+  }else if(voice==='organ'){
+    [1,2,3].forEach((h,i)=>{
+      const o=ctx.createOscillator(),hg=ctx.createGain();
+      o.type='sine';o.frequency.value=f*h;hg.gain.value=[0.55,0.28,0.14][i];
+      o.connect(hg);hg.connect(g);o.start(t);nodes.push(o,hg);
+    });
+    g.gain.setValueAtTime(0.0001,t);g.gain.linearRampToValueAtTime(0.65,t+0.02);
+  }else if(voice==='bell'){
+    const c=ctx.createOscillator(),m=ctx.createOscillator(),mg=ctx.createGain();
+    c.type='sine';c.frequency.value=f;m.type='sine';m.frequency.value=f*2.41;
+    mg.gain.setValueAtTime(f*1.8,t);mg.gain.exponentialRampToValueAtTime(1,t+0.9);
+    m.connect(mg);mg.connect(c.frequency);c.connect(g);
+    g.gain.setValueAtTime(0.0001,t);g.gain.linearRampToValueAtTime(0.75,t+0.004);
+    g.gain.exponentialRampToValueAtTime(0.0008,t+1.8);
+    c.start(t);m.start(t);nodes=[c,m,mg];
+  }else{
+    const o=ctx.createOscillator(),lp=ctx.createBiquadFilter();
+    o.type='square';o.frequency.value=f;lp.type='lowpass';lp.frequency.value=Math.min(3200,f*5);
+    o.connect(lp);lp.connect(g);
+    g.gain.setValueAtTime(0.0001,t);g.gain.linearRampToValueAtTime(0.32,t+0.01);
+    g.gain.exponentialRampToValueAtTime(0.16,t+0.15);
+    o.start(t);nodes=[o,lp];
+  }
+  g.connect(masterGain);
+  activeVoices.set(midi,{nodes,g});
+  if(durSec>0) setTimeout(()=>stopTone(midi,false),durSec*1000);
+}
+
+function stopTone(midi,immediate){
+  const v=activeVoices.get(midi);
+  if(!v) return;
+  activeVoices.delete(midi);
+  const t=actx?actx.currentTime:0;
+  try{
+    v.g.gain.cancelScheduledValues(t);
+    v.g.gain.setTargetAtTime(0.0001,t,immediate?0.008:(sustain?0.42:0.06));
+    const stopAt=t+(immediate?0.04:(sustain?1.6:0.3));
+    v.nodes.forEach(n=>{if(n.stop)try{n.stop(stopAt);}catch(e){}});
+  }catch(e){}
+}
+
+// ===== 2-Oktav Klavye Olustur =====
+const WHITE_CODES=['KeyA','KeyS','KeyD','KeyF','KeyG','KeyH','KeyJ','KeyK','KeyL','Semicolon','Quote','BracketLeft','BracketRight','Backslash'];
+const WHITE_LABELS=['A','S','D','F','G','H','J','K','L',';',"'",'[',']','\\'];
+const BLACK_CODES={1:'KeyW',3:'KeyE',6:'KeyT',8:'KeyY',10:'KeyU',13:'KeyO',15:'KeyP',18:'Digit9',20:'Digit0',22:'Minus'};
+const BLACK_LABELS={1:'W',3:'E',6:'T',8:'Y',10:'U',13:'O',15:'P',18:'9',20:'0',22:'-'};
+const codeToMidi=new Map();
+
+function buildKeyboard(){
+  const kb=$('kb');
+  kb.textContent='';
+  keyEls.clear();
+  codeToMidi.clear();
+  const baseMidi=(baseOct+1)*12;
+  $('octVal').textContent='C'+baseOct;
+  const whiteSemis=[];
+  for(let i=0;i<24;i++){const pc=i%12;if(![1,3,6,8,10].includes(pc)) whiteSemis.push(i);}
+  const wCount=whiteSemis.length;
+  whiteSemis.forEach((semi,idx)=>{
+    const m=baseMidi+semi;
+    const el=document.createElement('div');
+    el.className='wk';el.dataset.midi=m;
+    const cap=document.createElement('span');cap.className='cap mono';cap.textContent=WHITE_LABELS[idx]||'';
+    const nl=document.createElement('span');nl.className='nl mono';nl.textContent=midiName(m);
+    el.appendChild(cap);el.appendChild(nl);
+    kb.appendChild(el);
+    keyEls.set(m,el);
+    if(WHITE_CODES[idx]) codeToMidi.set(WHITE_CODES[idx],m);
+  });
+  let wi=0;
+  for(let semi=0;semi<24;semi++){
+    const pc=semi%12;
+    if([1,3,6,8,10].includes(pc)){
+      const m=baseMidi+semi;
+      const el=document.createElement('div');
+      el.className='bk';el.dataset.midi=m;
+      const wPct=100/wCount;
+      el.style.width=(wPct*0.64)+'%';
+      el.style.left=((wi*wPct)-(wPct*0.32))+'%';
+      const cap=document.createElement('span');cap.className='cap mono';cap.textContent=BLACK_LABELS[semi]||'';
+      const nl=document.createElement('span');nl.className='nl mono';nl.textContent=NAMES[pc];
+      el.appendChild(cap);el.appendChild(nl);
+      kb.appendChild(el);
+      keyEls.set(m,el);
+      if(BLACK_CODES[semi]) codeToMidi.set(BLACK_CODES[semi],m);
+    }else{
+      wi++;
+    }
+  }
+}
+
+// ===== Kayit / Calma / NodeMCU Paylasimi =====
+let recording=false,recStart=0,recOpen=new Map(),melody=[];
+function updateMelInfo(){
+  $('melInfo').textContent=(recording?'Kayitta':'Hazir')+' · '+melody.length+' nota';
+}
+function noteOn(midi){
+  const el=keyEls.get(midi);
+  if(el) el.classList.add('down');
+  sustainedNotes.delete(midi);
+  triggerTone(midi,0);
+  $('readout').textContent=midiName(midi)+' · '+midiFreq(midi).toFixed(1)+' Hz';
+  if(recording && melody.length<32 && !recOpen.has(midi)){
+    recOpen.set(midi,{midi,t:Math.min(65000,Math.round(performance.now()-recStart))});
+  }
+  if(ledSync && Date.now()-lastLedPulse>220){
+    lastLedPulse=Date.now();
+    fetch('/api/led?state=pulse',{method:'POST'}).catch(()=>{});
+  }
+}
+function noteOff(midi){
+  const el=keyEls.get(midi);
+  if(el) el.classList.remove('down');
+  if(recording && recOpen.has(midi)){
+    const ev=recOpen.get(midi);recOpen.delete(midi);
+    const d=Math.max(80,Math.min(4000,Math.round(performance.now()-recStart-ev.t)));
+    if(melody.length<32){melody.push({midi:ev.midi,t:ev.t,d});updateMelInfo();}
+  }
+  if(sustain){sustainedNotes.add(midi);return;}
+  stopTone(midi,false);
+  if(activeVoices.size===0) $('readout').textContent='— Hz';
+}
+
+const kbEl=$('kb');
+function midiAtPoint(x,y){
+  const el=document.elementFromPoint(x,y);
+  const k=el&&el.closest('[data-midi]');
+  return k?Number(k.dataset.midi):null;
+}
+kbEl.addEventListener('pointerdown',e=>{
+  const m=midiAtPoint(e.clientX,e.clientY);if(m===null)return;
+  e.preventDefault();kbEl.setPointerCapture(e.pointerId);
+  activePtrs.set(e.pointerId,m);noteOn(m);
+});
+kbEl.addEventListener('pointermove',e=>{
+  if(!activePtrs.has(e.pointerId))return;
+  const oldM=activePtrs.get(e.pointerId),m=midiAtPoint(e.clientX,e.clientY);
+  if(m!==oldM){noteOff(oldM);if(m!==null){activePtrs.set(e.pointerId,m);noteOn(m);}else activePtrs.delete(e.pointerId);}
+});
+function ptrEnd(e){
+  if(!activePtrs.has(e.pointerId))return;
+  noteOff(activePtrs.get(e.pointerId));activePtrs.delete(e.pointerId);
+}
+kbEl.addEventListener('pointerup',ptrEnd);
+kbEl.addEventListener('pointercancel',ptrEnd);
+
+$('octDown').onclick=()=>{baseOct=Math.max(2,baseOct-1);buildKeyboard();};
+$('octUp').onclick=()=>{baseOct=Math.min(6,baseOct+1);buildKeyboard();};
+$('susBtn').onclick=()=>{
+  sustain=!sustain;
+  $('susBtn').classList.toggle('active',sustain);
+  $('susBtn').setAttribute('aria-pressed',sustain?'true':'false');
+  if(!sustain){sustainedNotes.forEach(m=>stopTone(m,false));sustainedNotes.clear();}
+};
+$('lblBtn').onclick=()=>{
+  const off=$('kbShell').classList.toggle('no-lbl');
+  $('lblBtn').classList.toggle('active',!off);
+  $('lblBtn').setAttribute('aria-pressed',!off?'true':'false');
+};
+$('syncBtn').onclick=()=>{
+  ledSync=!ledSync;
+  $('syncBtn').classList.toggle('active',ledSync);
+  $('syncBtn').setAttribute('aria-pressed',ledSync?'true':'false');
+};
+$('volRange').oninput=e=>{
+  vol=Number(e.target.value);
+  $('volVal').textContent=Math.round(vol*100)+'%';
+  if(masterGain) masterGain.gain.value=vol*0.5;
+};
+
+$('recBtn').onclick=()=>{
+  recording=!recording;
+  $('recBtn').classList.toggle('recording',recording);
+  $('recBtn').classList.toggle('active',recording);
+  if(recording){melody=[];recOpen.clear();recStart=performance.now();}
+  updateMelInfo();
+};
+let playTimers=[];
+function stopPlayback(){playTimers.forEach(clearTimeout);playTimers=[];}
+function playMelody(list){
+  stopPlayback();
+  if(!list.length){$('readout').textContent='Kayit bos';return;}
+  ensureAudio();
+  const prevSync=ledSync;ledSync=false;
+  list.forEach(ev=>{
+    playTimers.push(setTimeout(()=>noteOn(ev.midi),ev.t));
+    playTimers.push(setTimeout(()=>noteOff(ev.midi),ev.t+ev.d));
+  });
+  const end=Math.max(...list.map(x=>x.t+x.d))+100;
+  playTimers.push(setTimeout(()=>{ledSync=prevSync;$('readout').textContent='— Hz';},end));
+}
+$('playBtn').onclick=()=>playMelody(melody);
+$('preset1Btn').onclick=()=>{
+  const s=[[64,0,220],[64,250,220],[65,500,220],[67,750,220],[67,1000,220],[65,1250,220],[64,1500,220],[62,1750,220],[60,2000,220],[60,2250,220],[62,2500,220],[64,2750,220],[64,3000,340],[62,3400,160],[62,3600,400]];
+  melody=s.map(x=>({midi:x[0],t:x[1],d:x[2]}));updateMelInfo();playMelody(melody);
+};
+$('preset2Btn').onclick=()=>{
+  const s=[[60,0,180],[64,190,180],[67,380,180],[72,570,320],[71,920,180],[67,1120,180],[64,1320,180],[60,1520,380]];
+  melody=s.map(x=>({midi:x[0],t:x[1],d:x[2]}));updateMelInfo();playMelody(melody);
+};
+$('saveMelBtn').onclick=async()=>{
+  if(!melody.length){$('melInfo').textContent='Once nota kaydet';return;}
+  const data=melody.slice(0,32).map(x=>`${x.midi}:${x.t}:${x.d}`).join(',');
+  const r=await fetch('/api/melody?data='+encodeURIComponent(data),{method:'POST'});
+  $('melInfo').textContent=r.ok?`Karta kaydedildi (${melody.length})`:'Kayit hatasi';
+};
+$('loadMelBtn').onclick=async()=>{
+  const r=await fetch('/api/melody',{cache:'no-store'});
+  if(!r.ok) return;
+  const d=await r.json();
+  melody=d.notes||[];updateMelInfo();
+  if(melody.length) $('melInfo').textContent=`Karttan alindi (${melody.length})`;
+};
+
+// ===== Mors Ekrani + Web Ses + Donanim LED =====
+let wpm=12,morseTimers=[],morseOsc=null,morseGain=null;
+function chgWpm(delta){wpm=Math.max(6,Math.min(24,wpm+delta));$('wpmVal').textContent=wpm;}
+function setMorsePreset(t){$('morseInp').value=t;renderMorseStrip(t,-1);}
+function normTR(s){return (s||'').replace(/[çÇ]/g,'C').replace(/[ğĞ]/g,'G').replace(/[ıİ]/g,'I').replace(/[öÖ]/g,'O').replace(/[şŞ]/g,'S').replace(/[üÜ]/g,'U').toUpperCase();}
+function renderMorseStrip(txt,cur){
+  const box=$('morseStrip');box.textContent='';
+  const up=normTR(txt);
+  for(let i=0;i<up.length;i++){
+    const ch=up[i];
+    if(ch===' '){const sp=document.createElement('span');sp.style.width='12px';box.appendChild(sp);continue;}
+    const code=MORSE_MAP[ch];if(!code) continue;
+    const el=document.createElement('div');
+    el.className='m-ch'+(i===cur?' cur':(cur>=0&&i<cur?' done':''));
+    const b=document.createElement('b');b.textContent=ch;
+    const s=document.createElement('span');s.textContent=code;
+    el.appendChild(b);el.appendChild(s);box.appendChild(el);
+  }
+}
+function morseTone(on){
+  $('morseLamp').classList.toggle('lit',on);
+  const ctx=ensureAudio();if(!ctx)return;
+  if(on){
+    if(!morseOsc){
+      morseOsc=ctx.createOscillator();morseGain=ctx.createGain();
+      morseOsc.type='sine';morseOsc.frequency.value=720;morseGain.gain.value=0.0001;
+      morseOsc.connect(morseGain);morseGain.connect(masterGain);morseOsc.start();
+    }
+    morseGain.gain.setTargetAtTime(0.45,ctx.currentTime,0.005);
+  }else if(morseGain){
+    morseGain.gain.setTargetAtTime(0.0001,ctx.currentTime,0.005);
+  }
+}
+function stopMorseLocal(){
+  morseTimers.forEach(clearTimeout);morseTimers=[];
+  morseTone(false);
+  renderMorseStrip($('morseInp').value,-1);
+  $('morseState').textContent='Hazir · Mavi LED kapali';
+}
+async function stopMorseAll(){
+  stopMorseLocal();
+  await fetch('/api/morse?stop=1',{method:'POST'}).catch(()=>{});
+  poll();
+}
+async function startMorse(useHw){
+  stopMorseLocal();
+  const txt=normTR($('morseInp').value.trim());
+  if(!txt) return;
+  const dot=Math.round(1200/wpm);
+  if(useHw){
+    fetch(`/api/morse?text=${encodeURIComponent(txt)}&wpm=${wpm}`,{method:'POST'}).catch(()=>{});
+    $('morseState').textContent=`LED + Ses caliyor (${wpm} WPM)...`;
+  }else{
+    $('morseState').textContent=`Ekran + Ses caliyor (${wpm} WPM)...`;
+  }
+  let t=0;
+  for(let i=0;i<txt.length;i++){
+    const ch=txt[i];
+    if(ch===' '){t+=dot*4;continue;}
+    const code=MORSE_MAP[ch];if(!code)continue;
+    morseTimers.push(setTimeout(()=>renderMorseStrip(txt,i),t));
+    for(let j=0;j<code.length;j++){
+      const len=code[j]==='-'?dot*3:dot;
+      morseTimers.push(setTimeout(()=>morseTone(true),t));
+      t+=len;
+      morseTimers.push(setTimeout(()=>morseTone(false),t));
+      t+=(j<code.length-1)?dot:dot*3;
+    }
+  }
+  morseTimers.push(setTimeout(()=>{
+    stopMorseLocal();
+    if(useHw) poll();
+  },t+60));
+}
+$('morseInp').addEventListener('input',()=>renderMorseStrip($('morseInp').value,-1));
+renderMorseStrip('SOS',-1);
+
+// ===== Refleks Mini Oyunu =====
+let rxState='idle',rxTimer=null,rxGoAt=0,rxSessBest=0,rxHist=[],lastBtnSeq=-1;
+function rxRenderHist(){
+  const box=$('rxHist');box.textContent='';
+  const max=Math.max(300,...rxHist,1);
+  rxHist.slice(-5).forEach(ms=>{
+    const b=document.createElement('div');b.className='rx-bar';
+    b.style.height=Math.max(22,Math.round((ms/max)*100))+'%';
+    b.textContent=ms;box.appendChild(b);
+  });
+}
+function rxTap(){
+  const pad=$('rxPad');
+  if(rxState==='idle'||rxState==='done'||rxState==='early'){
+    rxState='wait';pad.className='rx-pad wait';
+    $('rxSub').textContent='HAZIRLAN';$('rxMain').textContent='Bekle...';
+    const delay=1400+Math.random()*2800;
+    clearTimeout(rxTimer);
+    rxTimer=setTimeout(()=>{
+      rxState='go';rxGoAt=performance.now();
+      pad.className='rx-pad go';
+      $('rxSub').textContent='SIMDI!';$('rxMain').textContent='BAS!';
+      $('readout').textContent='REFLEKS · BAS!';
+    },delay);
+  }else if(rxState==='wait'){
+    clearTimeout(rxTimer);rxState='early';
+    pad.className='rx-pad early';
+    $('rxSub').textContent='ERKEN';$('rxMain').textContent='Cok erken! Tekrar dene';
+  }else if(rxState==='go'){
+    const ms=Math.round(performance.now()-rxGoAt);
+    rxState='done';pad.className='rx-pad';
+    $('rxSub').textContent='SKORUN';$('rxMain').textContent=ms+' ms';
+    $('rxLast').textContent=ms+' ms';
+    $('readout').textContent='REFLEKS · '+ms+' ms';
+    if(!rxSessBest||ms<rxSessBest){rxSessBest=ms;$('rxSess').textContent=ms+' ms';}
+    rxHist.push(ms);rxRenderHist();
+    fetch('/api/score?ms='+ms,{method:'POST'}).then(r=>r.json()).then(d=>{
+      if(d.best) $('rxBest').textContent=d.best+' ms';
+      if(d.games!=null) $('rxCnt').textContent=d.games;
+    }).catch(()=>{});
+  }
+}
+$('rxPad').addEventListener('pointerdown',e=>{e.preventDefault();rxTap();});
+async function resetBest(){
+  if(!confirm('NodeMCU refleks rekoru sifirlansin mi?')) return;
+  await fetch('/api/score?reset=1',{method:'POST'});
+  rxSessBest=0;rxHist=[];rxRenderHist();$('rxSess').textContent='—';poll();
+}
+
+// ===== Klavye Kisayollari =====
+document.addEventListener('keydown',e=>{
+  if(e.target.tagName==='INPUT'||e.target.tagName==='TEXTAREA'||e.repeat) return;
+  if(e.key==='1'){switchTab('piano');return;}
+  if(e.key==='2'){switchTab('morse');return;}
+  if(e.key==='3'){switchTab('reflex');return;}
+  if(e.key==='4'){switchTab('sys');return;}
+  if(e.code==='Space'){
+    e.preventDefault();
+    if(curTab==='reflex') rxTap();
+    else if(curTab==='piano') $('susBtn').click();
+    return;
+  }
+  if(curTab==='piano'){
+    if(e.code==='KeyZ'){baseOct=Math.max(2,baseOct-1);buildKeyboard();return;}
+    if(e.code==='KeyX'){baseOct=Math.min(6,baseOct+1);buildKeyboard();return;}
+    const m=codeToMidi.get(e.code);
+    if(m!==undefined) noteOn(m);
+  }
+});
+document.addEventListener('keyup',e=>{
+  const m=codeToMidi.get(e.code);
+  if(m!==undefined) noteOff(m);
+});
+
+// ===== Donanim Telemetri / API =====
+let busy=false,lastLedOn=false;
+function fmtUp(s){
+  const h=Math.floor(s/3600),m=Math.floor((s%3600)/60),sec=s%60;
+  return h?`${h}s ${m}dk ${sec}sn`:(m?`${m}dk ${sec}sn`:`${sec}sn`);
+}
+function renderStatus(d){
+  lastLedOn=d.ledOn;
+  $('connLed').className='led on';
+  $('hdrLedBtn').textContent='LED: '+(d.ledOn?'Acik':'Kapali');
+  $('hdrLedBtn').classList.toggle('active',d.ledOn);
+  $('ledTxt').textContent=d.ledOn?'ACIK':'KAPALI';
+  $('ledPinTxt').textContent=d.ledOn?'LOW':'HIGH';
+  $('sysLedOff').classList.toggle('active',!d.ledOn);
+
+  $('rssi').textContent=d.rssi;
+  const q=Math.max(0,Math.min(100,(d.rssi+100)*2));
+  $('rssiBar').style.width=q+'%';
+  $('wifiMeta').textContent=`${d.ssid} · CH ${d.ch} · ${q}%`;
+
+  $('heap').textContent=(d.heap/1024).toFixed(1);
+  $('heapBar').style.width=Math.max(0,Math.min(100,(d.heap/56000)*100))+'%';
+  $('heapMeta').textContent=`Frag ${d.frag}% · Max ${(d.maxBlk/1024).toFixed(1)} KB`;
+
+  $('chipId').textContent=d.chipId;
+  $('mac').textContent=d.mac;
+  $('ip').textContent=d.ip;
+  $('gw').textContent=`${d.gw} / ${d.dns}`;
+  $('cpu').textContent=`${d.cpuMHz} MHz · ${d.flashKB} KB`;
+  $('btnState').textContent=d.btnDown?'BASILI':'SERBEST';
+  $('uptimeTxt').textContent=fmtUp(d.uptime);
+  $('rst').textContent=d.rst;
+  $('inetTxt').textContent=d.inetMs>=0?`${d.inet} (${d.inetMs} ms) · Dis IP: ${d.pubIp}`:d.inet;
+  $('footMeta').textContent=`${d.ip} · ${d.rssi} dBm · ${fmtUp(d.uptime)}`;
+
+  $('rxBest').textContent=d.bestMs>0?d.bestMs+' ms':'—';
+  $('rxCnt').textContent=d.games||0;
+  if(lastBtnSeq>=0 && d.btnSeq!==lastBtnSeq && curTab==='reflex' && rxState==='go') rxTap();
+  lastBtnSeq=d.btnSeq;
+
+  const box=$('logBox');box.textContent='';
+  (d.logs||[]).forEach(item=>{
+    const row=document.createElement('div');
+    const ts=document.createElement('span');ts.className='ts';ts.textContent=`[${item.t}s]`;
+    row.appendChild(ts);row.appendChild(document.createTextNode(item.m));
+    box.appendChild(row);
+  });
+}
+
+async function poll(){
+  if(document.hidden||busy) return;
+  try{
+    const r=await fetch('/api/status',{cache:'no-store'});
+    if(r.ok) renderStatus(await r.json());
+  }catch(e){
+    $('connLed').className='led err';
+  }
+}
+async function setLed(st){
+  busy=true;
+  try{await fetch('/api/led?state='+encodeURIComponent(st),{method:'POST'});}
+  finally{busy=false;poll();}
+}
+function toggleHwLed(){setLed(lastLedOn?'off':'on');}
+async function testInet(){
+  const b=$('btnInet');b.disabled=true;
+  $('inetTxt').textContent='Test ediliyor (api.ipify.org)...';
+  try{await fetch('/api/inet',{cache:'no-store'});await poll();}
+  finally{b.disabled=false;}
+}
+async function scanWifi(){
+  const b=$('btnScan'),box=$('scanBox');
+  b.disabled=true;box.style.display='block';box.textContent='Ag taraniyor...';
+  try{
+    const r=await fetch('/api/scan',{cache:'no-store'});
+    const d=await r.json();
+    const tbl=document.createElement('table');tbl.className='mono';
+    (d.nets||[]).forEach(n=>{
+      const tr=document.createElement('tr');
+      const td1=document.createElement('td');td1.textContent=n.ssid||'(gizli)';
+      const td2=document.createElement('td');td2.textContent=`CH ${n.ch} · ${n.enc?'Kilitli':'Acik'}`;
+      const td3=document.createElement('td');td3.textContent=`${n.rssi} dBm`;
+      tr.appendChild(td1);tr.appendChild(td2);tr.appendChild(td3);tbl.appendChild(tr);
+    });
+    box.textContent='';box.appendChild(tbl);
+  }catch(e){box.textContent='Tarama hatasi';}
+  finally{b.disabled=false;}
+}
+async function sendNote(ev){
+  ev.preventDefault();
+  const inp=$('noteInp'),m=inp.value.trim();if(!m) return false;
+  await fetch('/api/note?msg='+encodeURIComponent(m),{method:'POST'});
+  inp.value='';poll();return false;
+}
+async function restartBoard(){
+  if(!confirm('NodeMCU yeniden baslatilsin mi?')) return;
+  await fetch('/api/restart',{method:'POST'});
+  $('readout').textContent='RESTART...';
+  setTimeout(poll,3800);
+}
+
+buildKeyboard();
+poll();
+setInterval(poll,2500);
+document.addEventListener('visibilitychange',()=>{if(!document.hidden)poll();});
+</script>
+</body>
+</html>

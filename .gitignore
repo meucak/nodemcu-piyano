@@ -1,0 +1,7 @@
+nodemcu_web_demo/secrets.h
+secrets.h
+*.bak
+build/
+__pycache__/
+*.pyc
+.DS_Store
